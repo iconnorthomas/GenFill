@@ -213,9 +213,30 @@ variation restores it exactly, even if you've changed the selection or color set
 | **Local AI: FLUX.1 Fill [dev]** | Highest-quality fills, adding objects; free, offline | Your NVIDIA GPU, a hidden helper process (no windows, no ComfyUI). Float in, float out. **Non-commercial license** |
 | **Local AI: FLUX.2 [klein] 4B** | Fast fills (4 steps); free, offline | Same helper and float pipeline. **Apache 2.0: licensed for commercial and studio work.** About 16 GB download; needs ~12 GB of VRAM |
 | Local removal (empty prompt) | Clean plates | Variation 1 is **LaMa** (fast, faithful); later variations run the installed fill model from the LaMa result at strength 0.8 for natural texture |
+| ComfyUI (your own server) | FLUX.3 [klein], Qwen-Image-Edit 2511, Qwen-Image 2.1 | Runs on a ComfyUI you already have, on this or another computer. 8-bit in, 16-bit out. See [ComfyUI](#comfyui-on-your-own-server) |
 | Stability AI | Masked inpainting; *Erase* for removal | Cloud, paid. 8-bit |
 | OpenAI GPT Image | Prompt following | Cloud, paid. Re-renders the crop; GenFill composites it back through the mask. 8-bit |
 | Offline Preview | Testing the pipeline | No AI; smears surrounding color into the selection |
+
+### ComfyUI on your own server
+
+Pick *ComfyUI (your own server)* as the model and set the address once with **GenFill > ComfyUI
+Server...** (or `GENFILL_COMFYUI_URL`; default `http://127.0.0.1:8188`). The server can be any
+computer Nuke can reach: start ComfyUI there with `--listen`, on a network you trust, because
+ComfyUI has no login of its own.
+
+GenFill uses the first of these models that the server has. Set **model version** to choose one:
+
+| model version | Files (diffusion model / text encoder / VAE) | License |
+|---|---|---|
+| `flux3-klein` | `flux3-image-klein-bf16` or `-int8-convrot` / `qwen3vl_4b_bf16` or `_int8_convrot` / `flux2-vae` | FLUX community license, check its terms |
+| `qwen-image-edit-2511` | `qwen_image_edit_2511_bf16` or `_int8_convrot` / `qwen_2.5_vl_7b` or `_fp8_scaled` / `qwen_image_vae`, plus the `Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16` LoRA | Apache 2.0 |
+| `qwen-image-2.1` | `qwen_image_2.1_bf16` or `_int8_convrot` / `qwen3vl_8b_bf16` or `_int8_convrot` / `qwen_image_2.1_vae_bf16` | Research license: not for commercial work |
+
+- The prompt says what should be in the selection. Empty = remove.
+- `edit: make the mug red` keeps the selected object visible to the model and changes it.
+- Crops up to the model's size are sent without resizing up (1440 px, 2048 px for Qwen-Image 2.1).
+- Cancel removes only GenFill's own job from the server's queue.
 
 ### How the local AI runs
 
