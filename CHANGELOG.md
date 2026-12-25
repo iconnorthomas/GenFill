@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Use models on your own ComfyUI server.** The new *ComfyUI (your own server)* model sends the
+  crop to a ComfyUI on this computer or any other one on the network, so a laptop or a Mac can use
+  a workstation's GPU. It supports FLUX.3 [klein], Qwen-Image-Edit 2511 (Apache 2.0) and Qwen-Image
+  2.1, needs no custom nodes, and returns 16-bit results. Set the address with *GenFill > ComfyUI
+  Server...* or `GENFILL_COMFYUI_URL`. A prompt that starts with `edit:` changes the selected
+  object instead of replacing it.
+
 ## 0.9.2 - 2026-10-25
 
 - **Local AI: "Reading the prompt..." takes about 2 seconds instead of 1 to 3 minutes.** The
