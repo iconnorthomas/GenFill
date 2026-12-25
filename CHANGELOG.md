@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **The fill matches the plate's color.** Models often return the whole crop with slightly
+  different colors (measured: up to 20 of 255 in one channel), so the fill showed as a patch and
+  a softer edge didn't hide it. **match plate** compares the crop that was sent with the one that
+  came back, outside the selection, and carries the smooth difference into the fill. It uses the
+  files already in the cache and native nodes, so it renders without the plugin. On for new nodes;
+  nodes in older scripts get it switched off (*Fill color* tab), so their look doesn't change.
+- **Grade the fill in the node**: gain, gamma, offset and saturation that only touch the fill, in
+  *Comp* and *Layer* output.
+
 ## 0.9.2 - 2026-10-25
 
 - **Local AI: "Reading the prompt..." takes about 2 seconds instead of 1 to 3 minutes.** The

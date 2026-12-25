@@ -59,7 +59,10 @@ class Knob(object):
     def setValues(self, values):
         self._values = list(values)
 
-    def setExpression(self, e):
+    def setSingleValue(self, single):
+        pass
+
+    def setExpression(self, e, channel=0):
         # Like Nuke, complain if a parent.<knob> reference doesn't exist yet.
         import re
         for ref in re.findall(r"parent\.(\w+)", e):
@@ -119,7 +122,7 @@ def _knob_factory(cls_name):
 
 
 for _k in ("Tab_Knob", "PyCustom_Knob", "Text_Knob", "Enumeration_Knob", "Double_Knob",
-           "Int_Knob", "String_Knob", "File_Knob", "PyScript_Knob", "Boolean_Knob",
+           "Int_Knob", "Color_Knob", "String_Knob", "File_Knob", "PyScript_Knob", "Boolean_Knob",
            "Multiline_Eval_String_Knob"):
     globals()[_k] = _knob_factory(_k)
 

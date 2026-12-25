@@ -123,7 +123,7 @@ decision (`transfer`) with the generation:
 Source -> Crop -> Reformat -> [gf_to_model: Expression(ACEScct) | OCIOColorSpace | none]
        -> Write 32-bit float TIFF (local) / 8-bit PNG (cloud), raw
 model works in 0..1 (float in, float out for the local model)
-Read (raw) -> [gf_from_model: inverse Expression | inverse OCIOColorSpace | none] -> Reformat -> Transform
+Read (raw) -> gf_match_apply (color match, model encoding) -> [gf_from_model: inverse Expression | inverse OCIOColorSpace | none] -> Reformat -> Transform -> gf_fill_grade -> gf_fill_saturation
 ```
 
 - *Auto*: the Read feeding the plate decides. Display-referred colorspaces (matte_paint, sRGB,

@@ -18,6 +18,9 @@ Internal graph::
     Read(result) ── Reformat(to crop size) ── Transform(to crop xy)┴─ Merge(copy, masked) ─┐
                                                 └─ Copy(alpha) ── Premult ───────────────────┤
     Source ─────────────────────────────────────────────────────────────────── Switch ── Output
+
+Not drawn: the color match right after Read(result) (gf_match_*, fed by the sent crop and
+mask from the cache) and the Grade + Saturation between Transform and the comp.
 """
 from __future__ import annotations
 
@@ -65,6 +68,12 @@ PREMULT = "gf_fill_premult"
 OUT_SWITCH = "gf_output_switch"
 BLANK = "gf_layer_blank"
 LAYER = "gf_layer"
+# Color match: compares what the model got with what it returned (both files are in the cache)
+MATCH_SRC = "gf_match_source"
+MATCH_MASK = "gf_match_mask"
+MATCH = "gf_match_apply"
+GRADE = "gf_fill_grade"
+SATURATION = "gf_fill_saturation"
 
 WRITE_NODES = (PROBE_WRITE, WRITE_SRC, WRITE_SRC_F, WRITE_MASK, WRITE_MASK_A)
 
@@ -92,6 +101,10 @@ OUTPUT_TOOLTIP = ("Comp: the fill blended over Source through the expanded, feat
                   "expanded, feathered selection (alpha included), ready to Merge over anything. "
                   "Like a Photoshop generative layer with its mask.\n"
                   "Bypass: Source untouched.")
+MATCH_TOOLTIP = ("Models often return the whole crop with slightly different colors, so the fill shows as a "
+                 "patch even with a soft edge. This compares the crop that was sent with the one that came "
+                 "back, outside the selection, and carries the smooth difference into the fill.\n"
+                 "1 = full match, 0 = the model's own colors.")
 QUALITY_MODES = ["auto", "low", "medium", "high"]
 
 PANEL_EXPR = '__import__("genfill.ui.panel", fromlist=["GenFillPanel"]).GenFillPanel()'
@@ -413,6 +426,7 @@ def _build_internals(group):
         _place(out, 1, 13)
     _build_layer(group)
     _build_color_nodes(group)
+    _build_match_nodes(group)
 
 
 def _expression(name, exprs, inp, col, row):
@@ -472,6 +486,136 @@ def _build_color_nodes(group):
         ref_r.setInput(0, fsw)
 
 
+def _build_match_nodes(group):
+    """Color match and grade of the fill, from native nodes only (renders without the plugin).
+
+    The match works on the files, in the model's encoding: difference = sent - returned,
+    counted only outside the selection, blurred wide (reaches the middle of the selection)
+    and then narrow (follows the edge), and added to the result. Dividing the blurred
+    difference by the blurred weight keeps the selection and the crop border from diluting it.
+    """
+    with group:
+        read = group.node(READ_RESULT)
+        place = group.node(TRANSFORM_RECV)
+        src = nuke.nodes.Read(name=MATCH_SRC)
+        mask = nuke.nodes.Read(name=MATCH_MASK)
+        for n, col in ((src, -5), (mask, -3.6)):
+            colorspace.set_raw(n, True)
+            if "on_error" in n.knobs():
+                n["on_error"].setValue("black")
+            _place(n, col, 0)
+        grow = nuke.nodes.Dilate(name="gf_match_grow")
+        grow.setInput(0, mask)
+        grow["channels"].setValue("rgb")
+        grow["size"].setExpression("max(4, width * 0.006)")
+        _place(grow, -3.6, 1)
+        weight = nuke.nodes.Copy(name="gf_match_weight")      # rgb: sent, a: selection
+        weight.setInput(0, src)
+        weight.setInput(1, grow)
+        weight["from0"].setValue("rgba.red")
+        weight["to0"].setValue("rgba.alpha")
+        _place(weight, -5, 2)
+        diff = nuke.nodes.MergeExpression(name="gf_match_diff")   # A: sent + selection, B: returned
+        diff.setInput(0, read)
+        diff.setInput(1, weight)
+        for i, ch in enumerate("rgb"):
+            diff["expr%d" % i].setValue("(A%s - B%s) * (Aa < 0.03)" % (ch, ch))
+        diff["expr3"].setValue("Aa < 0.03")
+        _place(diff, -5, 3)
+        wide_blur = nuke.nodes.Blur(name="gf_match_wide_blur")
+        wide_blur.setInput(0, diff)
+        wide_blur["channels"].setValue("rgba")
+        wide_blur["size"].setExpression("max(width, height) * 0.6")
+        _place(wide_blur, -5, 4)
+        wide = _expression("gf_match_wide", ["%s / max(a, 0.000001)" % c for c in "rgb"],
+                           wide_blur, -5, 5)
+        rest = nuke.nodes.MergeExpression(name="gf_match_rest")   # what the wide part leaves
+        rest.setInput(0, diff)
+        rest.setInput(1, wide)
+        for i, ch in enumerate("rgb"):
+            rest["expr%d" % i].setValue("B%s - A%s * Ba" % (ch, ch))
+        rest["expr3"].setValue("Ba")
+        _place(rest, -3.6, 5)
+        near_blur = nuke.nodes.Blur(name="gf_match_near_blur")
+        near_blur.setInput(0, rest)
+        near_blur["channels"].setValue("rgba")
+        near_blur["size"].setExpression("max(width, height) * 0.05")
+        _place(near_blur, -3.6, 6)
+        near = _expression("gf_match_near", ["%s / max(a, 0.02) * clamp(a * 2)" % c for c in "rgb"],
+                           near_blur, -3.6, 7)
+        total = nuke.nodes.Merge2(name="gf_match_total")
+        total.setInput(0, wide)
+        total.setInput(1, near)
+        total["operation"].setValue("plus")
+        total["output"].setValue("rgb")
+        _place(total, -5, 8)
+        match = nuke.nodes.MergeExpression(name=MATCH)            # A: correction, B: returned
+        match.setInput(0, read)
+        match.setInput(1, total)
+        for i, ch in enumerate("rgb"):
+            # Stay in the model's 0..1 (or in what it returned): the inverse of a display
+            # transform turns anything above 1 into a huge value.
+            match["expr%d" % i].setValue(
+                "min(max(B%s + A%s * parent.gf_match, min(B%s, 0)), max(B%s, 1))" % (ch, ch, ch, ch))
+        match["expr3"].setValue("Ba")
+        match["disable"].setExpression("parent.gf_match == 0 || !parent.gf_can_match")
+        _place(match, 0, 6.5)
+        for name in (FROM_MODEL_LOG, FROM_MODEL_OCIO):
+            group.node(name).setInput(0, match)
+        group.node(FROM_MODEL).setInput(2, match)
+
+        grade = nuke.nodes.Grade(name=GRADE)
+        grade.setInput(0, place)
+        grade["channels"].setValue("rgb")
+        grade["black_clamp"].setValue(False)
+        _link_color(grade["multiply"], "gf_fill_gain")
+        _link_color(grade["gamma"], "gf_fill_gamma")
+        _link_color(grade["add"], "gf_fill_offset")
+        _place(grade, 0, 8.6)
+        sat = nuke.nodes.Saturation(name=SATURATION)
+        sat.setInput(0, grade)
+        sat["channels"].setValue("rgb")
+        sat["saturation"].setExpression("parent.gf_fill_saturation")
+        _place(sat, 0, 9.2)
+        group.node(COMP).setInput(1, sat)
+        group.node(COPY_ALPHA).setInput(0, sat)
+
+
+def _link_color(knob, name):
+    """Drive a Grade color knob from the group's color knob, channel by channel."""
+    knob.setSingleValue(False)
+    for i, ch in enumerate("rgb"):
+        knob.setExpression("parent.%s.%s" % (name, ch), i)
+
+
+def _add_match_knobs(group, amount):
+    """'Fill color' section. ``amount``: 1 for new nodes, 0 for nodes made before this existed,
+    so an old script doesn't change its look."""
+    group.addKnob(nuke.Text_Knob("gf_div_fill", "Fill color"))
+    k = nuke.Double_Knob("gf_match", "match plate")
+    k.setRange(0, 1)
+    k.setValue(amount)
+    k.setTooltip(MATCH_TOOLTIP)
+    group.addKnob(k)
+    for name, label, neutral, lo, hi, tip in (
+            ("gf_fill_gain", "gain", 1, 0, 4, "Multiply the fill, like Grade > multiply. The plate is not touched."),
+            ("gf_fill_gamma", "gamma", 1, 0.2, 5, "Gamma of the fill only."),
+            ("gf_fill_offset", "offset", 0, -0.2, 0.2, "Added to the fill only, like Grade > offset.")):
+        k = nuke.Color_Knob(name, label)
+        k.setRange(lo, hi)
+        k.setValue([neutral] * 3)
+        k.setTooltip(tip)
+        group.addKnob(k)
+    k = nuke.Double_Knob("gf_fill_saturation", "saturation")
+    k.setRange(0, 2)
+    k.setValue(1)
+    k.setTooltip("Saturation of the fill only.")
+    group.addKnob(k)
+    k = nuke.Boolean_Knob("gf_can_match", "can match")
+    k.setFlag(nuke.INVISIBLE)
+    group.addKnob(k)
+
+
 def _add_color_knob(group, before_transfer=True):
     k = nuke.Enumeration_Knob("gf_color_mode", "color pipeline", colorspace.MODES)
     k.setTooltip(COLOR_TOOLTIP)
@@ -517,6 +661,13 @@ def ensure_current(group):
     if group.node(TO_MODEL) is None and group.node(REFORMAT_SRC) is not None \
             and group.node(READ_RESULT) is not None and group.node(REFORMAT_RECV) is not None:
         _build_color_nodes(group)
+        changed = True
+    if group.node(MATCH) is None and group.node(FROM_MODEL) is not None \
+            and group.node(COMP) is not None and group.node(COPY_ALPHA) is not None:
+        if "gf_match" not in group.knobs():
+            group.addKnob(nuke.Tab_Knob("gf_fill_tab", "Fill color"))
+            _add_match_knobs(group, 0)
+        _build_match_nodes(group)
         changed = True
     if "gf_color_mode" not in group.knobs():
         _add_color_knob(group)
@@ -630,6 +781,7 @@ def _add_knobs(group):
     k = nuke.Enumeration_Knob("gf_output", "output", OUTPUT_MODES)
     k.setTooltip(OUTPUT_TOOLTIP)
     group.addKnob(k)
+    _add_match_knobs(group, 1)
 
     # ---- Settings tab ----------------------------------------------------
     group.addKnob(nuke.Tab_Knob("gf_settings_tab", "Settings"))
