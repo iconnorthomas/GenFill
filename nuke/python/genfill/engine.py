@@ -226,6 +226,7 @@ def refresh_result(node):
     if _fwd(read["file"].value()) != _fwd(path):
         read["file"].setValue(_fwd(path))
         _reload(read)
+    _configure_match(node, path)
     _configure_decode(node, gen)
     x, y, w, h = gen["region"]
     ref = _internal(node, gfnode.REFORMAT_RECV)
@@ -255,6 +256,25 @@ def _reload(read):
         knob.execute()
     except Exception:
         gflog.exception("could not reload %s", read.name())
+
+
+def _configure_match(node, result_path):
+    """Point the color match at the files of this generation: what the model was sent."""
+    if "gf_can_match" not in node.knobs():
+        return
+    folder = os.path.dirname(result_path)
+    mask = os.path.join(folder, "mask.png")
+    sent = [p for p in (os.path.join(folder, "source.tif"), os.path.join(folder, "source.png"))
+            if os.path.exists(p)]
+    ok = bool(sent) and os.path.exists(mask)
+    if ok:
+        for name, path in ((gfnode.MATCH_SRC, sent[0]), (gfnode.MATCH_MASK, mask)):
+            read = _internal(node, name)
+            if _fwd(read["file"].value()) != _fwd(path):
+                read["file"].setValue(_fwd(path))
+                _reload(read)
+            colorspace.set_raw(read, True)
+    node["gf_can_match"].setValue(ok)
 
 
 def _configure_decode(node, gen):

@@ -171,6 +171,8 @@ Source ── GenerativeFill ── output
 | **expand** | Grow the selection before generating, in pixels (like Select > Modify > Expand) |
 | **feather** | Soften the edge where the fill is blended back |
 | **output** | *Comp*: plate with the fill blended in. *Layer*: only the fill, premultiplied by the expanded, feathered selection, in the plate's format. *Bypass*: the plate |
+| **match plate** | Carries the smooth color difference between the crop that was sent and the one that came back into the fill, so it doesn't show as a patch. 1 = full, 0 = the model's own colors |
+| **gain / gamma / offset / saturation** | Grade the fill only; the plate is never touched |
 
 ### Settings tab
 

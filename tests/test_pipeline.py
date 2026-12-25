@@ -91,6 +91,41 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(g["gf_output"].value(), "Layer")
         self.assertFalse(gfnode.ensure_current(g))      # idempotent
 
+    def test_fill_color_defaults_and_wiring(self):
+        g = self.g
+        self.assertEqual(g["gf_match"].value(), 1)
+        self.assertEqual(g["gf_fill_gain"].value(), [1, 1, 1])
+        self.assertEqual(g["gf_fill_saturation"].value(), 1)
+        self.assertFalse(g["gf_can_match"].value())           # nothing generated yet
+        match = g.node(gfnode.MATCH)
+        self.assertIs(match.input(0), g.node(gfnode.READ_RESULT))
+        self.assertIs(g.node(gfnode.FROM_MODEL_OCIO).input(0), match)
+        self.assertIs(g.node(gfnode.FROM_MODEL_LOG).input(0), match)
+        self.assertIs(g.node(gfnode.FROM_MODEL).input(2), match)
+        # the grade sits on the fill, in both the comp and the layer, never on the plate
+        sat = g.node(gfnode.SATURATION)
+        self.assertIs(sat.input(0), g.node(gfnode.GRADE))
+        self.assertIs(g.node(gfnode.COMP).input(1), sat)
+        self.assertIs(g.node(gfnode.COPY_ALPHA).input(0), sat)
+        self.assertIs(g.node(gfnode.COMP).input(0), g.node(gfnode.SRC_IN))
+
+    def test_old_nodes_get_the_color_match_switched_off(self):
+        g = self.g
+        with g:
+            for n in list(g._children):
+                if n.name().startswith("gf_match") or n.name() in (gfnode.GRADE, gfnode.SATURATION):
+                    fake_nuke.delete(n)
+        read, place = g.node(gfnode.READ_RESULT), g.node(gfnode.TRANSFORM_RECV)
+        g.node(gfnode.FROM_MODEL_OCIO).setInput(0, read)
+        g.node(gfnode.COMP).setInput(1, place)
+        for k in ("gf_match", "gf_can_match", "gf_fill_gain", "gf_fill_gamma", "gf_fill_offset",
+                  "gf_fill_saturation"):
+            del g._knobs[k]
+        self.assertTrue(gfnode.ensure_current(g))
+        self.assertEqual(g["gf_match"].value(), 0)            # the old look stays
+        self.assertIs(g.node(gfnode.FROM_MODEL_OCIO).input(0), g.node(gfnode.MATCH))
+        self.assertFalse(gfnode.ensure_current(g))            # idempotent
+
     def test_failed_build_leaves_no_empty_group(self):
         # Issue #3: an error while building used to leave a blank Group behind.
         before = list(gfnode.nuke.allNodes())
@@ -362,6 +397,18 @@ class PipelineTests(unittest.TestCase):
                          ["var_01.png", "var_02.png", "var_03.png"])
         self.assertEqual(state.selected(engine.get_state(self.g)), (0, 0))   # first stays selected
         self.assertFalse(engine.is_running(self.g))
+
+    def test_color_match_reads_what_the_model_got(self):
+        g = self.g
+        engine.generate(g, "test", blocking=True)
+        folder = os.path.dirname(g.node(gfnode.READ_RESULT)["file"].value())
+        self.assertTrue(g["gf_can_match"].value())
+        self.assertEqual(os.path.dirname(g.node(gfnode.MATCH_SRC)["file"].value()), folder)
+        self.assertEqual(g.node(gfnode.MATCH_MASK)["file"].value(), folder + "/mask.png")
+        self.assertTrue(g.node(gfnode.MATCH_SRC)["raw"].value())
+        os.remove(folder + "/mask.png")                       # cache cleaned by hand: no match
+        engine.refresh_result(g)
+        self.assertFalse(g["gf_can_match"].value())
 
     def test_switching_variation_reloads_the_result_read(self):
         # Nuke keeps showing the error checkerboard for a file a Read looked for before it
